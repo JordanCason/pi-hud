@@ -8,6 +8,7 @@ import type {
 	OverlayOptions,
 	TUI,
 } from "@earendil-works/pi-tui";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { HudComponent } from "./components/hud-component.js";
 import { HudFooter } from "./components/hud-footer.js";
 import {
@@ -29,11 +30,16 @@ import {
 	toShortcutKey,
 	writeProjectHudSettings,
 } from "./settings/hud-settings.js";
+import {
+	createEmptySpeedStats,
+	SpeedTracker,
+} from "./speed/speed-tracker.js";
 import type {
 	ActiveSubagentToolRun,
 	AgentStatus,
 	HudMode,
 	HudSettings,
+	SpeedStats,
 	SubagentRunCounts,
 	SubagentStatus,
 } from "./types/hud.js";
@@ -62,6 +68,11 @@ export default function (pi: ExtensionAPI) {
 	const activeSubagentTools = new Map<string, ActiveSubagentToolRun>();
 	let completedSubagentToolRuns = 0;
 	let failedSubagentToolRuns = 0;
+	const speedTracker = new SpeedTracker();
+	const speedStats: SpeedStats = createEmptySpeedStats();
+	const currentSpeedStats: SpeedStats = createEmptySpeedStats();
+	let streamingRenderRequested = false;
+	let lastMessageStartedAt: number | null = null;
 
 	const clearRefreshTimer = () => {
 		if (refreshTimer === null) return;
@@ -87,6 +98,16 @@ export default function (pi: ExtensionAPI) {
 	const requestHudRender = () => {
 		hudTui?.requestRender();
 		footerTui?.requestRender();
+	};
+
+	const requestSpeedRender = () => {
+		if (streamingRenderRequested) return;
+		streamingRenderRequested = true;
+		queueMicrotask(() => {
+			streamingRenderRequested = false;
+			hudTui?.requestRender();
+			footerTui?.requestRender();
+		});
 	};
 
 	const isCompact = (settings: HudSettings) =>
@@ -166,6 +187,8 @@ export default function (pi: ExtensionAPI) {
 							theme,
 							done,
 							subagentStatus,
+							speedStats,
+							currentSpeedStats,
 							settings,
 							() => isCompact(settings),
 						);
@@ -210,6 +233,8 @@ export default function (pi: ExtensionAPI) {
 				theme,
 				footerData,
 				subagentStatus,
+				speedStats,
+				currentSpeedStats,
 				settings,
 			);
 		});
@@ -316,16 +341,47 @@ export default function (pi: ExtensionAPI) {
 		requestHudRender();
 	});
 
+	pi.on("before_provider_request", () => {
+		speedTracker.beginProviderRequest(null);
+		Object.assign(currentSpeedStats, speedTracker.getCurrentSpeedStats());
+	});
+
+	pi.on("after_provider_response", () => {
+		speedTracker.recordProviderResponse(null);
+		Object.assign(currentSpeedStats, speedTracker.getCurrentSpeedStats());
+		requestSpeedRender();
+	});
+
 	pi.on("message_start", (event) => {
+		lastMessageStartedAt = Date.now();
+		speedTracker.recordMessageStart(lastMessageStartedAt);
+		Object.assign(currentSpeedStats, speedTracker.getCurrentSpeedStats());
 		if (updateSubagentStatusFromMessage(event.message)) requestHudRender();
 	});
 
 	pi.on("message_update", (event) => {
-		if (updateSubagentStatusFromMessage(event.message)) requestHudRender();
+		const assistantMessage = extractAssistantMessage(event.message);
+		if (assistantMessage) {
+			speedTracker.updateStreamingOutput(
+				assistantMessage.usage.output ?? 0,
+				lastMessageStartedAt,
+			);
+			Object.assign(currentSpeedStats, speedTracker.getCurrentSpeedStats());
+			requestSpeedRender();
+		} else if (updateSubagentStatusFromMessage(event.message)) {
+			requestHudRender();
+		}
 	});
 
 	pi.on("message_end", (event) => {
-		if (updateSubagentStatusFromMessage(event.message)) requestHudRender();
+		const assistantMessage = extractAssistantMessage(event.message);
+		if (assistantMessage) {
+			speedTracker.finalizeFromMessage(assistantMessage);
+			Object.assign(speedStats, speedTracker.getSpeedStats());
+			Object.assign(currentSpeedStats, speedTracker.getCurrentSpeedStats());
+		} else if (updateSubagentStatusFromMessage(event.message)) {
+			requestHudRender();
+		}
 	});
 
 	pi.on("tool_execution_start", (event) => {
@@ -378,6 +434,9 @@ export default function (pi: ExtensionAPI) {
 		activeSubagentTools.clear();
 		completedSubagentToolRuns = 0;
 		failedSubagentToolRuns = 0;
+		speedTracker.reset();
+		Object.assign(speedStats, createEmptySpeedStats());
+		Object.assign(currentSpeedStats, createEmptySpeedStats());
 		recalculateSubagentStatus();
 	});
 
@@ -443,6 +502,17 @@ export default function (pi: ExtensionAPI) {
 			},
 		});
 	}
+}
+
+function extractAssistantMessage(
+	message: unknown,
+): AssistantMessage | null {
+	if (typeof message !== "object" || message === null) return null;
+	const role = (message as { role?: unknown }).role;
+	if (role !== "assistant") return null;
+	const usage = (message as { usage?: unknown }).usage;
+	if (typeof usage !== "object" || usage === null) return null;
+	return message as AssistantMessage;
 }
 
 function parseHudModeCommand(

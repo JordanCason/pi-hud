@@ -21,17 +21,19 @@ import {
 	type GitStatus,
 } from "../git/git.js";
 import { getMcpAdapterInfo } from "../mcp/mcp-adapter.js";
-import {
-	readOpenSpecStatus,
-	type OpenSpecStatus,
-} from "../workflow/openspec-status.js";
+import { formatFooterSpeedSegment } from "../speed/speed-format.js";
 import type {
 	HudSettings,
 	SessionStats,
+	SpeedStats,
 	SubagentStatus,
 } from "../types/hud.js";
 import { formatNumber } from "../utils/formatters.js";
 import { getModelLabel, getThinkingLabel } from "../utils/model-status.js";
+import {
+	readOpenSpecStatus,
+	type OpenSpecStatus,
+} from "../workflow/openspec-status.js";
 
 type FooterFactory = NonNullable<
 	Parameters<ExtensionUIContext["setFooter"]>[0]
@@ -57,6 +59,8 @@ export class HudFooter implements Component {
 		private theme: Theme,
 		private footerData: FooterData,
 		private subagentStatus: SubagentStatus,
+		private speedStats: SpeedStats,
+		private currentSpeedStats: SpeedStats,
 		private settings: HudSettings,
 	) {
 		this.unsubscribeBranchChange = this.footerData.onBranchChange(() =>
@@ -118,6 +122,10 @@ export class HudFooter implements Component {
 		const subagentSegment = this.subagentStatus.seen
 			? ` │ Subagents: ${this.subagentStatus.running} run · ${this.subagentStatus.completed} done · ${this.subagentStatus.failed} err`
 			: "";
+		const speedSegment = formatFooterSpeedSegment(
+			this.currentSpeedStats,
+			this.speedStats,
+		);
 		const statusSegment =
 			nonMcpExtensionStatuses.length > 0
 				? ` │ Status: ${nonMcpExtensionStatuses.join(" │ ")}`
@@ -142,7 +150,7 @@ export class HudFooter implements Component {
 				safeWidth,
 			),
 			this.renderLine(
-				`${contextLine}${subagentSegment}`,
+				`${contextLine}${subagentSegment}${speedSegment ?? ""}`,
 				safeWidth,
 				contextIndicatorSegment.styles,
 			),

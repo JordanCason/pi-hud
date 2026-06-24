@@ -271,6 +271,14 @@ export function getOverlayOptions(
 
 export function createAssistantMessageEvent(
 	type: "message_start" | "message_update" | "message_end",
+	usage: {
+		input?: number;
+		output?: number;
+		cacheRead?: number;
+		cacheWrite?: number;
+		totalTokens?: number;
+		cost?: { total?: number };
+	} = {},
 ): unknown {
 	return {
 		type,
@@ -278,12 +286,12 @@ export function createAssistantMessageEvent(
 			role: "assistant",
 			content: [{ type: "text", text: "streaming" }],
 			usage: {
-				input: 0,
-				output: 0,
-				cacheRead: 0,
-				cacheWrite: 0,
-				totalTokens: 0,
-				cost: { total: 0 },
+				input: usage.input ?? 0,
+				output: usage.output ?? 0,
+				cacheRead: usage.cacheRead ?? 0,
+				cacheWrite: usage.cacheWrite ?? 0,
+				totalTokens: usage.totalTokens ?? 0,
+				cost: { total: usage.cost?.total ?? 0 },
 			},
 		},
 	};

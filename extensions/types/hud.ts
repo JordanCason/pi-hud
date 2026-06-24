@@ -50,13 +50,53 @@ export interface ActiveSubagentToolRun {
 	activeItems: SubagentActiveItem[];
 }
 
+/**
+ * Per-turn speed metrics derived from pi extension events.
+ *
+ * All numeric fields are in tokens-per-second. The preprocessing rate uses
+ * the input token count for the last completed provider request
+ * (`usage.input + usage.cacheWrite`; `usage.cacheRead` is excluded because
+ * those tokens are reused from cache and not re-evaluated) divided by the
+ * time between `before_provider_request` and the first stream event. The
+ * generation rate uses the assistant message `usage.output` divided by the
+ * time from the first stream event through `message_end`.
+ *
+ * Both fields are null until a turn completes successfully enough to derive
+ * them. `currentGenerationTokensPerSec` is updated live while the model is
+ * still streaming; it is replaced by `lastGenerationTokensPerSec` when the
+ * message ends. `currentPreprocessingTokensPerSec` stays at its last value
+ * until the next `before_provider_request` completes.
+ */
+export interface SpeedStats {
+	lastPreprocessingTokensPerSec: number | null;
+	lastPreprocessingDurationMs: number | null;
+	lastPreprocessingInputTokens: number | null;
+	lastGenerationTokensPerSec: number | null;
+	lastGenerationDurationMs: number | null;
+	lastOutputTokens: number | null;
+	lastModelLabel: string | null;
+	currentPreprocessingTokensPerSec: number | null;
+	currentPreprocessingDurationMs: number | null;
+	currentPreprocessingStartedAt: number | null;
+	currentGenerationTokensPerSec: number | null;
+	currentGenerationOutputTokens: number | null;
+	currentGenerationStartedAt: number | null;
+	currentGenerationLastUpdateAt: number | null;
+	currentModelLabel: string | null;
+}
+
 export type HudMode = "overlay" | "footer";
 
 export type HudUsageDisplay = "metered" | "subscription";
 
 export type HudContextIndicator = "icon" | "bar";
 
-export type HudVisibilityKey = "context" | "project" | "worktrees" | "mcps";
+export type HudVisibilityKey =
+	| "context"
+	| "project"
+	| "worktrees"
+	| "mcps"
+	| "speed";
 
 export type HudVisibility = Record<HudVisibilityKey, boolean>;
 

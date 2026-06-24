@@ -10,9 +10,11 @@ import { matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
 import { basename } from "node:path";
 import { getGitBranch, getGitWorktrees } from "../git/git.js";
 import { getMcpAdapterInfo } from "../mcp/mcp-adapter.js";
+import { formatSpeedStatus } from "../speed/speed-format.js";
 import type {
 	HudSettings,
 	SessionStats,
+	SpeedStats,
 	SubagentStatus,
 } from "../types/hud.js";
 import {
@@ -30,6 +32,8 @@ export class HudComponent implements Component {
 		private theme: Theme,
 		private done: () => void,
 		private subagentStatus: SubagentStatus,
+		private speedStats: SpeedStats,
+		private currentSpeedStats: SpeedStats,
 		private settings: HudSettings,
 		private isCompact: () => boolean,
 	) {}
@@ -115,6 +119,10 @@ export class HudComponent implements Component {
 					innerWidth,
 					this.theme.fg("accent", `[·] ${this.subagentStatus.activeLabel}`),
 				);
+			}
+			const compactSpeedLine = this.formatCompactSpeedLine();
+			if (compactSpeedLine) {
+				this.pushLine(lines, innerWidth, compactSpeedLine);
 			}
 			this.pushBottomBorder(lines, innerWidth);
 			return lines;
@@ -273,6 +281,14 @@ export class HudComponent implements Component {
 			}
 		}
 
+		if (this.settings.visibility.speed) {
+			this.pushSection(lines, innerWidth, "Speed");
+			const speedLines = this.formatSpeedLines();
+			for (const line of speedLines) {
+				this.pushLine(lines, innerWidth, line);
+			}
+		}
+
 		if (mcpAdapter?.available) {
 			this.pushSection(lines, innerWidth, "Configured MCPs");
 			if (mcpAdapter.servers.length === 0) {
@@ -319,6 +335,36 @@ export class HudComponent implements Component {
 	}
 
 	invalidate(): void {}
+
+	private formatSpeedLines(): string[] {
+		const { preprocessingLine, generationLine, activeLine } = formatSpeedStatus(
+			this.currentSpeedStats,
+			this.speedStats,
+		);
+		const lines: string[] = [];
+		if (activeLine) {
+			lines.push(this.theme.fg("accent", activeLine));
+		}
+		if (preprocessingLine) {
+			lines.push(this.theme.fg("dim", preprocessingLine));
+		}
+		if (generationLine) {
+			lines.push(this.theme.fg("dim", generationLine));
+		}
+		if (lines.length === 0) {
+			lines.push(this.theme.fg("dim", "awaiting first response"));
+		}
+		return lines;
+	}
+
+	private formatCompactSpeedLine(): string | null {
+		const { compactLine } = formatSpeedStatus(
+			this.currentSpeedStats,
+			this.speedStats,
+		);
+		if (compactLine === null) return null;
+		return this.theme.fg("accent", compactLine);
+	}
 
 	private computeStats(): SessionStats {
 		const stats: SessionStats = {

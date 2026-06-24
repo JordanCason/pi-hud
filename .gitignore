@@ -10,3 +10,4 @@ coverage/
 /.pi-lens/
 /.codegraph/
 /context.md
+.pi/

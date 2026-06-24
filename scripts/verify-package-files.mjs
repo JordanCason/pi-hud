@@ -16,6 +16,8 @@ const requiredPaths = [
 	"extensions/mcp/mcp-adapter.ts",
 	"extensions/parsers/subagents.ts",
 	"extensions/settings/hud-settings.ts",
+	"extensions/speed/speed-tracker.ts",
+	"extensions/speed/speed-format.ts",
 	"extensions/types/hud.ts",
 	"skills/release/SKILL.md",
 	"scripts/generate-release-notes.mjs",

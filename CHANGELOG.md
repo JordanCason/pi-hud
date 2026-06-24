@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Speed module showing prompt-processing and generation tokens/sec with live streaming values. Toggle via `/hud-settings visibility speed off`.
+
 ## 0.9.4
 
 ### Patch Changes

@@ -8,6 +8,7 @@ import {
 } from "@earendil-works/pi-tui";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { readHudSettings } from "../extensions/settings/hud-settings.js";
+import { createEmptySpeedStats } from "../extensions/speed/speed-tracker.js";
 import {
 	createAssistantMessageEvent,
 	createHarness,
@@ -2151,5 +2152,299 @@ describe("pi-hud extension", () => {
 		expect(rendered).toContain("0 run");
 		expect(rendered).toContain("0 done");
 		expect(rendered).toContain("1 err");
+	});
+
+	test("includes speed in default visibility", () => {
+		process.env.PI_CODING_AGENT_DIR = "/agent";
+		expect(readHudSettings("/repo/project")).toMatchObject({
+			visibility: {
+				context: true,
+				project: true,
+				worktrees: true,
+				mcps: true,
+				speed: true,
+			},
+		});
+	});
+
+	test("persists and reports speed visibility toggle", async () => {
+		const { commands, ctx, notify } = createHarness();
+
+		await commands.get("hud-settings")!.handler("visibility speed off", ctx);
+		expect(writeFileSync).toHaveBeenCalledWith(
+			"/repo/project/.pi/settings.json",
+			expect.stringContaining('"speed": false'),
+			"utf8",
+		);
+		expect(notify).toHaveBeenCalledWith(
+			"HUD visibility speed disabled. Run /reload for the change to take effect.",
+			"warning",
+		);
+
+		vi.mocked(writeFileSync).mockClear();
+		await commands.get("hud-settings")!.handler("visibility speed on", ctx);
+		expect(writeFileSync).toHaveBeenCalledWith(
+			"/repo/project/.pi/settings.json",
+			expect.stringContaining('"speed": true'),
+			"utf8",
+		);
+		expect(notify).toHaveBeenCalledWith(
+			"HUD visibility speed enabled. Run /reload for the change to take effect.",
+			"warning",
+		);
+	});
+
+	test("renders Speed section with tok/s values after a completed turn", async () => {
+		vi.useFakeTimers();
+		try {
+			const { commands, ctx, eventHandlers, capturedComponents } =
+				createHarness();
+
+			await commands.get("hud")!.handler("", ctx);
+			for (const handler of eventHandlers.get("before_provider_request") ??
+				[]) {
+				handler({}, ctx);
+			}
+			vi.advanceTimersByTime(1000);
+			for (const handler of eventHandlers.get("after_provider_response") ??
+				[]) {
+				handler({}, ctx);
+			}
+			for (const handler of eventHandlers.get("message_start") ?? []) {
+				handler(createAssistantMessageEvent("message_start"), ctx);
+			}
+			vi.advanceTimersByTime(2000);
+			for (const handler of eventHandlers.get("message_end") ?? []) {
+				handler(
+					createAssistantMessageEvent("message_end", {
+						input: 1200,
+						output: 200,
+						cacheRead: 50,
+						cacheWrite: 25,
+						totalTokens: 1275,
+					}),
+					ctx,
+				);
+			}
+
+			const rendered = capturedComponents[0]!.render(42).join("\n");
+			expect(rendered).toContain("Speed");
+			expect(rendered).toContain("1.2k prompt tokens");
+			expect(rendered).toContain("tok/s");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test("hides Speed section when visibility.speed is false", async () => {
+		mockSettingsFile("/repo/project/.pi/settings.json", {
+			hud: { visibility: { speed: false } },
+		});
+		const { commands, ctx, eventHandlers, capturedComponents } =
+			createHarness();
+
+		await commands.get("hud")!.handler("", ctx);
+		for (const handler of eventHandlers.get("before_provider_request") ??
+			[]) {
+			handler({}, ctx);
+		}
+		for (const handler of eventHandlers.get("after_provider_response") ??
+			[]) {
+			handler({}, ctx);
+		}
+		for (const handler of eventHandlers.get("message_start") ?? []) {
+			handler(createAssistantMessageEvent("message_start"), ctx);
+		}
+		for (const handler of eventHandlers.get("message_end") ?? []) {
+			handler(
+				createAssistantMessageEvent("message_end", {
+					input: 1200,
+					output: 200,
+				}),
+				ctx,
+			);
+		}
+
+		const rendered = capturedComponents[0]!.render(42).join("\n");
+		expect(rendered).not.toContain("\nSpeed\n");
+		expect(rendered).not.toContain("prompt tokens");
+	});
+
+	test("compact overlay shows speed line", async () => {
+		vi.useFakeTimers();
+		try {
+			const { commands, shortcuts, ctx, eventHandlers, capturedComponents } =
+				createHarness();
+
+			await commands.get("hud")!.handler("", ctx);
+			for (const handler of eventHandlers.get("before_provider_request") ??
+				[]) {
+				handler({}, ctx);
+			}
+			vi.advanceTimersByTime(1000);
+			for (const handler of eventHandlers.get("after_provider_response") ??
+				[]) {
+				handler({}, ctx);
+			}
+			for (const handler of eventHandlers.get("message_start") ?? []) {
+				handler(createAssistantMessageEvent("message_start"), ctx);
+			}
+			for (const handler of eventHandlers.get("message_end") ?? []) {
+				handler(
+					createAssistantMessageEvent("message_end", {
+						input: 500,
+						output: 100,
+					}),
+					ctx,
+				);
+			}
+			await shortcuts.get("ctrl+h")!.handler(ctx);
+
+			const rendered = capturedComponents[0]!.render(26).join("\n");
+			expect(rendered).toContain("⚡");
+			expect(rendered).toContain("tok/s");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test("footer context line includes speed segment", async () => {
+		vi.useFakeTimers();
+		try {
+			mockSettingsFile("/repo/project/.pi/settings.json", {
+				hud: { mode: "footer" },
+			});
+			const { eventHandlers, ctx, capturedFooterComponents } =
+				createHarness();
+
+			for (const handler of eventHandlers.get("session_start") ?? []) {
+				handler({ type: "session_start" }, ctx);
+			}
+			for (const handler of eventHandlers.get("before_provider_request") ??
+				[]) {
+				handler({}, ctx);
+			}
+			vi.advanceTimersByTime(1000);
+			for (const handler of eventHandlers.get("after_provider_response") ??
+				[]) {
+				handler({}, ctx);
+			}
+			for (const handler of eventHandlers.get("message_start") ?? []) {
+				handler(createAssistantMessageEvent("message_start"), ctx);
+			}
+			vi.advanceTimersByTime(2000);
+			for (const handler of eventHandlers.get("message_end") ?? []) {
+				handler(
+					createAssistantMessageEvent("message_end", {
+						input: 1000,
+						output: 200,
+					}),
+					ctx,
+				);
+			}
+
+			const footerText = capturedFooterComponents[0]!
+				.render(160)
+				.map(unwrapBg)
+				.join("\n");
+			expect(footerText).toContain("⚡");
+			expect(footerText).toMatch(/⚡\s+\d+(\.\d+)?\/\d+(\.\d+)?\s+tok\/s/);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test("live streaming updates overlay with current tok/s", async () => {
+		vi.useFakeTimers();
+		try {
+			const { commands, ctx, eventHandlers, capturedComponents } =
+				createHarness();
+
+			await commands.get("hud")!.handler("", ctx);
+			for (const handler of eventHandlers.get("before_provider_request") ??
+				[]) {
+				handler({}, ctx);
+			}
+			for (const handler of eventHandlers.get("after_provider_response") ??
+				[]) {
+				handler({}, ctx);
+			}
+			for (const handler of eventHandlers.get("message_start") ?? []) {
+				handler(createAssistantMessageEvent("message_start"), ctx);
+			}
+			vi.advanceTimersByTime(500);
+			for (const handler of eventHandlers.get("message_update") ?? []) {
+				handler(
+					createAssistantMessageEvent("message_update", { output: 50 }),
+					ctx,
+				);
+			}
+
+			const rendered = capturedComponents[0]!.render(42).join("\n");
+			expect(rendered).toContain("Speed");
+			expect(rendered).toContain("[·]");
+			expect(rendered).toContain("tok/s");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test("speed resets on session_shutdown", async () => {
+		vi.useFakeTimers();
+		try {
+			const { commands, ctx, eventHandlers, capturedComponents } =
+				createHarness();
+
+			await commands.get("hud")!.handler("", ctx);
+			for (const handler of eventHandlers.get("before_provider_request") ??
+				[]) {
+				handler({}, ctx);
+			}
+			vi.advanceTimersByTime(1000);
+			for (const handler of eventHandlers.get("after_provider_response") ??
+				[]) {
+				handler({}, ctx);
+			}
+			for (const handler of eventHandlers.get("message_start") ?? []) {
+				handler(createAssistantMessageEvent("message_start"), ctx);
+			}
+			for (const handler of eventHandlers.get("message_end") ?? []) {
+				handler(
+					createAssistantMessageEvent("message_end", {
+						input: 1000,
+						output: 200,
+					}),
+					ctx,
+				);
+			}
+			let rendered = capturedComponents[0]!.render(42).join("\n");
+			expect(rendered).toContain("tok/s");
+
+			for (const handler of eventHandlers.get("session_shutdown") ?? []) {
+				handler({ type: "session_shutdown" }, ctx);
+			}
+			rendered = capturedComponents[0]!.render(42).join("\n");
+			expect(rendered).toContain("awaiting first response");
+			expect(rendered).not.toContain("prompt tokens");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test("Speed section shows awaiting first response when no data", async () => {
+		const { commands, ctx, capturedComponents } = createHarness();
+
+		await commands.get("hud")!.handler("", ctx);
+		const rendered = capturedComponents[0]!.render(42).join("\n");
+		expect(rendered).toContain("Speed");
+		expect(rendered).toContain("awaiting first response");
+	});
+
+	test("createEmptySpeedStats returns fully null speed state", () => {
+		const stats = createEmptySpeedStats();
+		expect(stats.lastPreprocessingTokensPerSec).toBeNull();
+		expect(stats.lastGenerationTokensPerSec).toBeNull();
+		expect(stats.currentGenerationTokensPerSec).toBeNull();
+		expect(stats.currentModelLabel).toBeNull();
 	});
 });
